@@ -1,0 +1,55 @@
+name: Build Cage for iPhone
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - name: Check out the official Cage v0.2.5 source
+        uses: actions/checkout@v4
+        with:
+          repository: Lee-xeo/Claude-Cage
+          ref: v0.2.5
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: mobile/bindings/go.mod
+          cache: false
+
+      - name: Build the unsigned iPhone app
+        run: |
+          xcodebuild -version
+          git rev-parse HEAD
+          npm ci --prefix ui
+          bash mobile/build.sh ios
+
+      - name: Package the arm64 app for local signing
+        run: |
+          app="mobile/.build/ios/products/Debug-iphoneos/CageMobile.app"
+          test -f "$app/Info.plist"
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
+          xcrun lipo -verify_arch arm64 "$app/$executable"
+          mkdir -p package/Payload dist
+          ditto "$app" package/Payload/CageMobile.app
+          ditto -c -k --keepParent package/Payload dist/Cage-0.2.5-iPhone-unsigned.ipa
+          unzip -t dist/Cage-0.2.5-iPhone-unsigned.ipa
+          (cd dist && shasum -a 256 Cage-0.2.5-iPhone-unsigned.ipa > SHA256SUMS.txt)
+
+      - name: Upload the unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cage-0.2.5-iPhone-unsigned
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
